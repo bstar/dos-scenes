@@ -1,5 +1,8 @@
 ; Preserve the caller's interrupt stack and run scene code on private DGROUP SS.
 .8086
+ifndef DS_STACK_BYTES
+DS_STACK_BYTES equ 8192
+endif
 .model large,c
 extrn ds_saved_ss:word, ds_saved_sp:word
 extrn ds_private_stack:byte
@@ -23,7 +26,7 @@ ds_private_call proc far
     mov ds_saved_ss,ss
     mov ds_saved_sp,sp
     mov ss,ax
-    mov sp,offset ds_private_stack+8192
+    mov sp,offset ds_private_stack+DS_STACK_BYTES
     sti
     call ds_resident_run
     cli

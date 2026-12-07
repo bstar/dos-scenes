@@ -10,6 +10,7 @@ B=R/'build';B.mkdir(exist_ok=True)
 def run(args):subprocess.run(args,cwd=B,env=env,check=True)
 run(['wcl','-q','-bt=dos','-0','-ml','-os','-k8192','-fe=SCENE.EXE',str(R/'src/runtime.c')])
 run(['wcc','-q','-0','-ml','-os','-dDOS_SCENES_EMBEDDED','-s','-fo=runtime.o',str(R/'src/runtime.c')])
+run(['wcl','-q','-bt=dos','-0','-ml','-os','-k4096','-fe=SCENEVGA.EXE',str(R/'src/vgascene.c')])
 if (R/'src/tsr.c').exists():
  run(['wcc','-q','-0','-ml','-os','-zu','-s','-fo=tsr.o',str(R/'src/tsr.c')])
  run(['wasm','-q','-0','-ml','-fo=tsrstack.o',str(R/'src/tsrstack.asm')])
@@ -18,6 +19,15 @@ if (R/'src/tsr.c').exists():
  image=bytearray((B/'SCENETSR.EXE').read_bytes())
  struct.pack_into('<H',image,12,struct.unpack_from('<H',image,10)[0])
  (B/'SCENETSR.EXE').write_bytes(image)
+if (R/'src/vgatsr.c').exists():
+ run(['wcc','-q','-0','-ml','-os','-dDOS_SCENES_EMBEDDED','-s','-fo=vgascene.o',str(R/'src/vgascene.c')])
+ run(['wcc','-q','-0','-ml','-os','-zu','-s','-fo=vgatsr.o',str(R/'src/vgatsr.c')])
+ run(['wasm','-q','-0','-ml','-dDS_STACK_BYTES=4096','-fo=vgastack.o',str(R/'src/tsrstack.asm')])
+ run(['wlink','system','dos','option','stack=3072','option','map','name','SCENEVGT.EXE','file','vgatsr.o,vgascene.o,vgastack.o'])
+ image=bytearray((B/'SCENEVGT.EXE').read_bytes())
+ struct.pack_into('<H',image,12,struct.unpack_from('<H',image,10)[0])
+ (B/'SCENEVGT.EXE').write_bytes(image)
 run(['python3',str(R/'tools/make_demo.py')])
+run(['python3',str(R/'tools/make_vga_demo.py')])
 
 run(['python3',str(R/'tools/pack_island.py')])
