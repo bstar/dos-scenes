@@ -55,7 +55,7 @@ def _shimmer_frame(pack,t):
                 seen+=1
             x+=10
     if len(spots)<n:return pix,out
-    used=set(pix);incyc=lambda i:any(a<=i<=e for _,a,e,_ in cycles)
+    an=load_anim(pack/'ANIM.VGA');used=set(pix)|(set(an[5]) if an else set());incyc=lambda i:any(a<=i<=e for _,a,e,_ in cycles)
     slots=[i for i in range(1,256) if i not in used and not incyc(i)][:n];n=len(slots)
     for k in range(n):
         period=1008+(k*373)%840;tk=t+k*1913;c,u=divmod(tk,period);h=_hash(c*16+k)
@@ -146,10 +146,32 @@ def bird_at(w,bird,t):
     if d>=320+w:return None
     b=u%bt;tri=abs(2*b-bt)
     return (320-d if flags&1 else d-w),y+tri*2*bob//bt-bob,f0+(u//ft)%fc
+# ---- Animated patch (ANIM.VGA), mirroring src/vgascene.c -------------------
+def load_anim(path):
+    """(x,y,w,h,[(frame,ticks)],pixels) or None as the runtime accepts it."""
+    try:b=open(path,'rb').read()
+    except FileNotFoundError:return None
+    if len(b)<16 or b[:4]!=b'DSA1':return None
+    x,y,w,h,fr,n=struct.unpack_from('<6H',b,4)
+    if not w or not h or x>=320 or y>=200 or w>320-x or h>200-y or not fr or not 0<n<=1024:return None
+    size=4*n+fr*w*h
+    if size>60000 or len(b)<16+size:return None
+    steps=[struct.unpack_from('<2H',b,16+4*i) for i in range(n)]
+    if any(f>=fr or not d for f,d in steps):return None
+    return x,y,w,h,steps,b[16+4*n:16+size]
+def anim_frame(steps,t):
+    u=t%sum(d for _,d in steps)
+    for f,d in steps:
+        if u<d:return f
+        u-=d
 def frame(pack,t):
     """Pixels and DAC of the shown page at scene tick t (after the fade)."""
     from pathlib import Path
     pix,out=_shimmer_frame(pack,t);pix=bytearray(pix)
+    an=load_anim(Path(pack)/'ANIM.VGA')
+    if an:
+        x,y,w,h,steps,px=an;f=anim_frame(steps,t)
+        for r in range(h):pix[(y+r)*320+x:(y+r)*320+x+w]=px[(f*h+r)*w:(f*h+r+1)*w]
     for period,phase,soft,ds,dt,px in load_twinkles(Path(pack)/'TWINKLE.VGA'):
         st=star_state(period,phase,soft,ds,dt,t)
         if st:

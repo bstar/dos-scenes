@@ -71,6 +71,18 @@ def write_swimmers(path,dark,lit,wake,plan):
     b=b'DSW1'+struct.pack('<4H',10,5,16,len(plan))
     for rec in plan:b+=struct.pack('<9H',*rec)
     path.write_bytes(b+fin_frames(dark,lit,wake));return len(b)
+def write_anim(path,x,y,w,h,frames,steps):
+    """ANIM.VGA: 'DSA1', u16 x,y,w,h,frames,steps, steps*(u16 frame,u16 ticks), frames*w*h opaque pixels."""
+    assert all(len(f)==w*h for f in frames) and all(0<=f<len(frames) and 0<d<65536 for f,d in steps)
+    b=bytearray(b'DSA1')+struct.pack('<6H',x,y,w,h,len(frames),len(steps))
+    for f,d in steps:b+=struct.pack('<2H',f,d)
+    for f in frames:b+=bytes(f)
+    path.write_bytes(b);return len(b)
+DEMO_SITTER=[  # an original seated figure by the demo campfire: rest, hand up, wave
+ ["....","..#.",".##.",".##.","###.","#..#"],
+ ["...#","..##",".##.",".##.","###.","#..#"],
+ ["..#.","..##",".##.",".##.","###.","#..#"],
+]
 def main():
     ap=argparse.ArgumentParser();ap.add_argument('--output',type=Path,default=ROOT/'build/scenes/vgademo');a=ap.parse_args()
     d=a.output;d.mkdir(parents=True,exist_ok=True);rng=random.Random(2026)
@@ -129,6 +141,14 @@ def main():
     (d/'TWINKLE.VGA').write_bytes(b'DST1'+struct.pack('<HH',len(bright),len(bright))+stars+pixels)
     write_birds(d/'BIRDS.VGA',112,24,flight_plan(8960,40,64,flock_speed=20,pair_speed=26))
     write_swimmers(d/'SWIM.VGA',112,116,100,[(4480,0,40,160,60,28,0,0,8),(6720,3000,250,176,80,28,1,8,8)])
+    ax,ay=162,121;frames=[]
+    for art in DEMO_SITTER:
+        f=bytearray(p[(ay+r)*W+ax+c] for r in range(6) for c in range(4))
+        for r,row in enumerate(art):
+            for c,ch in enumerate(row):
+                if ch=='#':f[r*4+c]=3
+        frames.append(f)
+    write_anim(d/'ANIM.VGA',ax,ay,4,6,frames,[(0,1680),(1,140),(2,140),(1,140),(2,140),(1,140),(0,2240),(1,560)])
     (d/'SHIMMER.CFG').write_text('142 199 12 48 50 56 63\r\n'+' '.join(str(80+i) for i in range(32))+'\r\n')
     print(d,size)
 if __name__=='__main__':main()

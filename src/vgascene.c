@@ -326,7 +326,8 @@ static void load_clouds(void);
 static void load_twinkles(void);
 static void load_birds(void);
 static void load_swimmers(void);
-static unsigned cloud_count,cloud_segment,star_count,star_segment,bird_count,bird_segment,swim_count,swim_segment;
+static void load_anim(void);
+static unsigned cloud_count,cloud_segment,star_count,star_segment,bird_count,bird_segment,swim_count,swim_segment,anim_segment;
 void dsUnload(void) {
     unsigned i;
     if(cloud_segment) _dos_freemem(cloud_segment);
@@ -335,6 +336,8 @@ void dsUnload(void) {
     bird_segment=0; bird_count=0;
     if(swim_segment) _dos_freemem(swim_segment);
     swim_segment=0; swim_count=0;
+    if(anim_segment) _dos_freemem(anim_segment);
+    anim_segment=0;
     cloud_segment=0; cloud_count=0; star_segment=0; star_count=0;
     for(i=0;i<song_count;i++) { _dos_freemem(song_segments[i]); songs[i]=0; }
     song_count=0; song=0; song_size=0; loaded=0;
@@ -350,7 +353,7 @@ int dsLoad(const char *directory) {
     directory_path[i]=0;
     load_volume();
     if(!load_header() || !load_playlist()) { dsUnload(); return 0; }
-    load_shimmer(); load_clouds(); load_twinkles(); load_birds(); load_swimmers();
+    load_shimmer(); load_clouds(); load_twinkles(); load_birds(); load_swimmers(); load_anim();
     loaded=1; return 1;
 }
 
@@ -522,6 +525,7 @@ static int next_byte(void) {
     }
     return io[io_pos++];
 }
+static void anim_mark_used(void);
 /* PackBits rows, decoded straight into the clean VRAM page. */
 static int draw_background(void) {
     unsigned x,y,n,p,i; int c,b; unsigned char far *dst;
@@ -547,7 +551,7 @@ static int draw_background(void) {
         }
         audio_poll();
     }
-    _dos_close(io_handle); shimmer_slots(); return 1;
+    _dos_close(io_handle); anim_mark_used(); shimmer_slots(); return 1;
 fail:
     _dos_close(io_handle); return 0;
 }
@@ -904,6 +908,72 @@ static void stars_update(unsigned long t) {
         if(state!=0U) dsTwinkles++;
     }
 }
+/* ---- Animated patch ---------------------------------------------------
+   Optional ANIM.VGA: 'DSA1', u16 x,y,w,h,frames,steps, then steps*(u16
+   frame,u16 ticks), then frames*w*h opaque pixels. The steps loop: with
+   u=t%(sum of ticks) the step whose span holds u picks the frame. A new
+   frame is written into the clean page (it is part of the background) and
+   that area is rebuilt on the shown page with clouds, birds and swimmers in
+   front. Keep the rect off the SHIMMER.CFG rows and off twinkling stars. */
+#define MAX_ANIM_STEPS 1024U
+static unsigned anim_x,anim_y,anim_w,anim_h,anim_steps,anim_pixels,anim_step,anim_shown,anim_count_bytes;
+static unsigned long anim_period,anim_from;   /* loop length; tick where anim_step starts */
+static unsigned anim_word(unsigned at) {
+    unsigned char far *b=MK_FP(anim_segment,at); return b[0]|((unsigned)b[1]<<8);
+}
+static void load_anim(void) {
+    unsigned char head[16]; unsigned x,y,w,h,frames,steps,i,d; unsigned long size,period=0;
+    int fd=open_read(asset("ANIM.VGA"));
+    anim_segment=0; anim_steps=0;
+    if(fd<0) return;
+    if(!read_exact(fd,head,16) || memcmp(head,"DSA1",4)) goto done;
+    x=head[4]|((unsigned)head[5]<<8); y=head[6]|((unsigned)head[7]<<8); w=head[8]|((unsigned)head[9]<<8);
+    h=head[10]|((unsigned)head[11]<<8); frames=head[12]|((unsigned)head[13]<<8); steps=head[14]|((unsigned)head[15]<<8);
+    if(!w || !h || x>=320 || y>=200 || w>320U-x || h>200U-y || !frames || !steps || steps>MAX_ANIM_STEPS) goto done;
+    size=4UL*steps+(unsigned long)frames*w*h;
+    if(size>60000UL) goto done;
+    anim_segment=alloc_paragraphs((unsigned)((size+15UL)>>4));
+    if(!anim_segment) goto done;
+    if(!read_exact(fd,MK_FP(anim_segment,0),(unsigned)size)) goto bad;
+    for(i=0;i<steps;i++) {
+        d=anim_word(i*4U+2U);
+        if(anim_word(i*4U)>=frames || !d) goto bad;
+        period+=d;
+    }
+    anim_x=x; anim_y=y; anim_w=w; anim_h=h; anim_count_bytes=frames*w*h; anim_pixels=4U*steps; anim_period=period; anim_steps=steps; goto done;
+bad:
+    if(anim_segment>=0xa000U) dsHighParagraphs-=(unsigned)((size+15UL)>>4); else dsLowParagraphs-=(unsigned)((size+15UL)>>4);
+    _dos_freemem(anim_segment); anim_segment=0;
+done:
+    _dos_close(fd);
+}
+/* Animation colours are in use too: glints must not borrow them. */
+static void anim_mark_used(void) {
+    unsigned i,n; unsigned char far *b; unsigned char c;
+    if(!anim_steps) return;
+    b=MK_FP(anim_segment,anim_pixels); n=anim_count_bytes;
+    for(i=0;i<n;i++) { c=b[i]; used_colors[c>>3]|=(unsigned char)(1U<<(c&7)); }
+}
+static void anim_update(unsigned long t) {
+    unsigned long u; unsigned f,p,r,sx; unsigned char far *src,far *dst;
+    if(!anim_steps) return;
+    u=t%anim_period;
+    if(u<anim_from) { anim_step=0; anim_from=0; }
+    while(u-anim_from>=anim_word(anim_step*4U+2U)) { anim_from+=anim_word(anim_step*4U+2U); anim_step++; }
+    f=anim_word(anim_step*4U);
+    if(f==anim_shown) return;
+    anim_shown=f;
+    for(p=0;p<4;p++) {
+        outpw(0x3c4,(0x100U<<p)|2);
+        for(r=0;r<anim_h;r++) {
+            src=MK_FP(anim_segment,anim_pixels+(f*anim_h+r)*anim_w);
+            dst=MK_FP(0xa000,DS_PAGE_CLEAN+(anim_y+r)*80U);
+            for(sx=(p-anim_x)&3U;sx<anim_w;sx+=4) dst[(anim_x+sx)>>2]=src[sx];
+        }
+    }
+    cloud_rect((int)anim_x,(int)(anim_x+anim_w),anim_y,anim_y+anim_h);
+    audio_poll();
+}
 static void clouds_update(unsigned long t) {
     unsigned k; int nx,old; struct Cloud *c;
     for(k=0;k<cloud_count;k++) {
@@ -947,6 +1017,7 @@ static void show(unsigned long now) {
         if(step!=cycle_step[c]) { cycle_step[c]=step; changed|=1U<<c; }
     }
     stars_update(t);
+    anim_update(t);
     clouds_update(t);
     birds_update(t);
     swims_update(t);
@@ -988,6 +1059,7 @@ int dsBegin(const char *directory) {
     for(c=0;c<MAX_BIRDS;c++) { bird_x[c]=CLOUD_HIDDEN; bird_y[c]=0; bird_f[c]=0; }
     for(c=0;c<MAX_SWIMMERS;c++) { swim_x[c]=CLOUD_HIDDEN; swim_f[c]=0; }
     stars_reset();
+    anim_step=0; anim_from=0; anim_shown=0xffffU;
     _disable(); begin_tick=ticks; _enable();
     last_frame=begin_tick-FRAME_TICKS;
     return 1;
