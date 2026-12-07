@@ -836,8 +836,8 @@ static void swims_update(unsigned long t) {
    is dim for dim_start<=u<dim_start+dim_ticks, half-dim for other u<soft,
    else as painted. A change rewrites its pixels in the clean page and then
    rebuilds that small area (with any cloud in front) on the shown page. */
-#define MAX_STARS 64
-#define MAX_STAR_PIXELS 512
+#define MAX_STARS 128
+#define MAX_STAR_PIXELS 1024
 static unsigned star_pixels,star_base,star_pixel_total;   /* offsets in star_segment; pixel count */
 static void load_twinkles(void) {
     unsigned char head[8]; unsigned n,m,i,size,period,soft,ds,dt,first,count;

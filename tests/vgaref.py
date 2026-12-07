@@ -90,7 +90,7 @@ def load_twinkles(path):
     except FileNotFoundError:return []
     if len(b)<8 or b[:4]!=b'DST1':return []
     n,m=struct.unpack_from('<HH',b,4)
-    if not n or n>64 or not m or m>512 or len(b)<8+14*n+5*m:return []
+    if not n or n>128 or not m or m>1024 or len(b)<8+14*n+5*m:return []
     px=[struct.unpack_from('<HBBB',b,8+14*n+5*i) for i in range(m)]
     stars=[]
     for i in range(n):
